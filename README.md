@@ -26,7 +26,7 @@ C:\xampp\php\php.exe -S 127.0.0.1:8086 -t .
 | `read.php` | PHP で CSV を読み、預けたしおりを HTML の表に並べる |
 | `functions.php` | `h()` で HTML に出す文字をエスケープする |
 | `js/main.js` | 選んだ気持ちと色、しおりの見本、表示の切り替え |
-| `tools/make_toitoi_webp.py`、`img/toitoi_idle.webp`、`img/toitoi_arigato.webp` | 森の toitoi の画像を作るプログラムと、いつもの姿・受け取ったときの動く画像 |
+| `tools/make_toitoi_webp.py`、`img/toitoi_*.webp` | 森の toitoi の画像を作るプログラムと、気持ちを選んだとき・しおりを受け取ったときの動く画像 |
 | `js/store.js` | `addEntry` で登録を依頼し、`watchEntries` でしおりを読み出す |
 | `js/tables.js` | 気持ち40語、伝統色40色、都道府県47件、空の表示に使う表 |
 | `js/api.js` | Open-Meteo から今の天気を取得し、森の背景の色を決める |
@@ -88,6 +88,7 @@ flowchart LR
 
 ## 工夫した点
 
+- 選んだ気持ちに合わせて、森の toitoi の動きが変わります。
 - しおりの色は気持ちと独立して選べます。一覧、カレンダー、見本で同じ帯の描き方を使っています。
 - PHP で書き込みと読み出しの間にファイルをロックし、カンマや引用符、改行を含む文も CSV の1つの値として保存します。
 - 同じ日に預けたしおりはカレンダーで小さく重ねます。日付を押すと、その日の1枚ずつを見返せます。

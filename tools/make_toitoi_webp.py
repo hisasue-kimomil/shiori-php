@@ -1,11 +1,14 @@
 """指定された素材フォルダから、森で表示する toitoi の WebP を作る。"""
 
 import argparse
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageSequence
 
 
+FEELING_MOTIONS = ("joy", "yatta", "nod", "kowai", "e", "kanashii", "punpun", "gyu")
+FEELING_TARGET_BYTES = 200_000
 IDLE_CROP = (43, 7, 246, 259)
 # 吹き出しの下端が葉に接しているので、境目に沿って透過させる。
 # 低い姿勢が2コマあり、ほかのコマは高い姿勢の画像が上下に動く。
@@ -33,7 +36,7 @@ def crop_idle(frame, index):
     return frame.crop(IDLE_CROP)
 
 
-def convert(source, destination, size, crop=None):
+def convert(source, destination, size, crop=None, *, target_bytes=None):
     frames = []
     durations = []
     with Image.open(source) as animation:
@@ -47,17 +50,35 @@ def convert(source, destination, size, crop=None):
             frames.append(frame)
             durations.append(round(image.info["duration"]))
 
-    frames[0].save(
-        destination, format="WEBP", save_all=True, append_images=frames[1:],
-        duration=durations, loop=0, quality=86, method=6,
-    )
+    qualities = (86,) if target_bytes is None else (86, 80, 74, 68)
+    for quality in qualities:
+        with BytesIO() as output:
+            frames[0].save(
+                output, format="WEBP", save_all=True, append_images=frames[1:],
+                duration=durations, loop=0, quality=quality, method=6,
+            )
+            data = output.getvalue()
+        if target_bytes is None or len(data) <= target_bytes:
+            break
+
+    destination.write_bytes(data)
+    return len(data)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="02.png と main.png があるフォルダ")
+    parser.add_argument("source", type=Path, help="変換する PNG があるフォルダ")
+    parser.add_argument("--feelings", action="store_true", help="01.png から 08.png までを変換する")
     args = parser.parse_args()
     destination = Path(__file__).resolve().parents[1] / "img"
+    if args.feelings:
+        for index, motion in enumerate(FEELING_MOTIONS, start=1):
+            source = args.source / f"{index:02d}.png"
+            image = destination / f"toitoi_{motion}.webp"
+            length = convert(source, image, (320, 270), target_bytes=FEELING_TARGET_BYTES)
+            print(f"{image.name}: {length:,} バイト")
+        return
+
     convert(args.source / "02.png", destination / "toitoi_idle.webp", (320, 270), crop_idle)
     convert(args.source / "main.png", destination / "toitoi_arigato.webp", (240, 240))
 

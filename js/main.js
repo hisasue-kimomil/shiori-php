@@ -112,6 +112,7 @@ function chooseFeeling(f, btn) {
   $(".feel").removeClass("on").attr("aria-pressed", "false");
   btn.addClass("on").attr("aria-pressed", "true");
   $("#centerWord").text(f.word);
+  paintToitoi();
   updateDeposit();
 }
 
@@ -388,16 +389,25 @@ function makeCard(e) {
 }
 
 // ---------- toitoi（森のキャラクター） ----------
-// 預けたしおりを受け取ると、少しのあいだ「ありがとう」の顔になる。言葉は出さない（評価も助言もしない決まり）
 let thanksTimer = null;
+
+function paintToitoi() {
+  const motion = thanksTimer !== null ? "arigato" : feeling?.motion ?? "nod";
+  const source = $("#toitoiMotion");
+  const image = `img/toitoi_${motion}.webp`;
+  if (source.attr("srcset") !== image) source.attr("srcset", image);
+}
+
+// しおりを受け取った動きは、表示時間が終わるまで優先する。
 function thanks() {
-  $("#toitoiMotion").attr("srcset", "img/toitoi_arigato.webp");
   $("#toitoi").addClass("hop");
   clearTimeout(thanksTimer);
   thanksTimer = setTimeout(() => {
-    $("#toitoiMotion").attr("srcset", "img/toitoi_idle.webp");
+    thanksTimer = null;
     $("#toitoi").removeClass("hop");
+    paintToitoi();
   }, THANKS_MS);
+  paintToitoi();
 }
 
 // ---------- 小さな関数 ----------

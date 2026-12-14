@@ -336,6 +336,7 @@ h2 { font-size: 14px; margin: 18px 0 4px; letter-spacing: .06em; }
 /* toitoi（森の右下にいるキャラクター。受け取ると少し跳ねる） */
 .toitoi { position: absolute; right: 12px; bottom: 6px; width: 92px; height: 92px; object-fit: contain; z-index: 2; }
 @media (prefers-reduced-motion: no-preference) {
+  .toitoi:not(.hop) { width: 116px; height: 96px; }
   .toitoi.hop { animation: hop .6s ease 2; }
 }
 @keyframes hop {
