@@ -1,7 +1,7 @@
 // 画面の動きを受け持つファイル
 // 表は tables.js、外の API は api.js、保存は store.js だけが受け持つ。
 
-import { REGIONS, GROUPS, FEELING_SETS, ALL_FEELINGS, COLORS, SKIES } from "./tables.js";
+import { REGIONS, GROUPS, FEELING_SETS, ALL_FEELINGS, COLORS, COLOR_FAMILIES, SKIES } from "./tables.js";
 import { getSky } from "./api.js";
 import { addEntry, watchEntries } from "./store.js";
 
@@ -13,9 +13,9 @@ let region = null;      // 選んだ都道府県
 let sky = null;         // 今の空
 let feeling = null;     // 選んだ気持ち
 let selectedColors = []; // 選んだ順に並ぶ色の key
+let openColorFamily = null;
 let page = 0;           // 気持ちの何組目を出しているか（0 が最初の8つ）
 let saving = false;
-let view = "list";
 let shownMonth = tokyoDate().slice(0, 7);
 let selectedDay = null;
 let monthEntries = [];
@@ -116,12 +116,51 @@ function chooseFeeling(f, btn) {
 }
 
 // ---------- ④ 色としおりの見本 ----------
-function drawPalette() {
-  const palette = $("#palette");
-  COLORS.forEach((color) => {
-    const button = $("<button type='button'>").attr("data-color", color.key);
-    const swatch = $("<span class='swatch' aria-hidden='true'>").css("background", color.hex);
-    button.append(swatch, $("<span>").text(color.name));
+function colorLabelInk(hex) {
+  const channels = [1, 3, 5].map((start) => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return luminance > 0.179 ? "#000" : "#fff";
+}
+
+function colorWheelButton(hex, index, total) {
+  const angle = (index / total - 0.25) * 2 * Math.PI;
+  return $("<button type='button'>").css({
+    "--wheel-x": Math.cos(angle),
+    "--wheel-y": Math.sin(angle),
+    backgroundColor: hex,
+    color: colorLabelInk(hex),
+  });
+}
+
+function drawColorFamilies() {
+  const families = $("#colorFamilies");
+  COLOR_FAMILIES.forEach(({ key, name }, index) => {
+    const representative = COLORS.find((color) => color.family === key);
+    const button = colorWheelButton(representative.hex, index, COLOR_FAMILIES.length)
+      .attr({ "data-family": key, "aria-controls": "palette", "aria-expanded": "false" });
+    button.append($("<span>").text(name), $("<span class='family-marks' aria-hidden='true'>"));
+    button.on("click", () => showColorFamily(openColorFamily === key ? null : key));
+    families.append(button);
+  });
+  updatePalette();
+}
+
+function showColorFamily(family) {
+  openColorFamily = family;
+  $("#familyCenter").text(COLOR_FAMILIES.find(({ key }) => key === family)?.name ?? "色の系統");
+  $("#colorFamilies button").each((_, element) => {
+    const button = $(element);
+    button.attr("aria-expanded", String(button.attr("data-family") === family));
+  });
+  const palette = $("#palette").prop("hidden", family === null);
+  palette.children("button").remove();
+  const colors = COLORS.filter((color) => color.family === family);
+  colors.forEach((color, index) => {
+    const button = colorWheelButton(color.hex, index, colors.length).attr("data-color", color.key);
+    button.append($("<span>").text(color.name), $("<span class='color-check' aria-hidden='true'>").text("✓"));
     button.on("click", () => {
       if (selectedColors.includes(color.key)) {
         selectedColors = selectedColors.filter((key) => key !== color.key);
@@ -136,13 +175,21 @@ function drawPalette() {
 }
 
 function updatePalette() {
+  COLOR_FAMILIES.forEach(({ key, name }) => {
+    const count = selectedColors.filter((colorKey) => colorByKey.get(colorKey).family === key).length;
+    const button = $(`#colorFamilies [data-family="${key}"]`);
+    button.find(".family-marks").text("●".repeat(count));
+    button.attr("aria-label", count ? `${name}、${count}色選択中` : null);
+  });
   $("#palette button").each((_, element) => {
     const button = $(element);
     const selected = selectedColors.includes(button.attr("data-color"));
     button.attr("aria-pressed", String(selected)).prop("disabled", !selected && selectedColors.length === 3);
   });
+  const names = colorNames(selectedColors);
+  $("#paletteCenter").text(names || "1〜3色えらべます");
   paintShiori($("#previewShiori"), selectedColors);
-  $("#previewLine").text(colorNames(selectedColors));
+  $("#previewLine").text(names);
   updateDeposit();
 }
 
@@ -150,12 +197,20 @@ function colorNames(keys) {
   return keys.map((key) => colorByKey.get(key)?.name ?? "").filter(Boolean).join("・");
 }
 
-function paintShiori(el, keys) {
+function paintShiori(el, keys, dateLabel) {
   el.empty();
-  keys.forEach((key) => {
-    const color = colorByKey.get(key);
-    if (color) el.append($("<span class='stripe'>").css("background", color.hex));
+  const colors = keys.map((key) => colorByKey.get(key)).filter(Boolean);
+  const dateStripe = Math.floor(colors.length / 2);
+  colors.forEach(({ hex }, i) => {
+    const stripe = $("<span class='stripe'>").css("background", hex);
+    if (dateLabel && i === dateStripe) {
+      stripe.append($("<span class='shiori-date'>").text(dateLabel).css("color", colorLabelInk(hex)));
+    }
+    el.append(stripe);
   });
+  if (dateLabel && colors.length === 0) {
+    el.append($("<span class='stripe'>").append($("<span class='shiori-date'>").text(dateLabel)));
+  }
   el.append($("<i class='hole'>"));
   return el;
 }
@@ -180,7 +235,6 @@ async function deposit() {
   if (sky) entry.sky = sky.key;
   saving = true;
   updateDeposit();
-  showWait();
 
   try {
     await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
@@ -192,62 +246,39 @@ async function deposit() {
     selectedColors = [];
     $(".feel").removeClass("on").attr("aria-pressed", "false");
     $("#centerWord").text("えらんでください");
-    updatePalette();
+    showColorFamily(null);
     changes?.postMessage(null);
+    selectedDay = tokyoDate();
+    const currentMonth = selectedDay.slice(0, 7);
+    if (shownMonth !== currentMonth) monthEntries = [];
+    shownMonth = currentMonth;
+    drawCalendar();
+    drawDay();
     loadEntries(key);
   } catch (e) {
     $("#saveError").text("保存できませんでした。もう一度［預ける］を押してください。").prop("hidden", false);
   } finally {
     saving = false;
-    $("#shelf .wait").remove();
-    $("#empty").prop("hidden", $("#shelf .card").length > 0 || !$("#readError").prop("hidden"));
     updateDeposit();
   }
 }
 
-// ---------- ⑥ 一覧とカレンダー ----------
+// ---------- ⑥ カレンダー ----------
 async function loadEntries(newKey) {
-  // 月や表示を切り替えた後に、以前の読み出しが届いても使わない。
+  // 月を切り替えた後に、以前の読み出しが届いても使わない。
   const version = ++readVersion;
-  const month = view === "calendar" ? shownMonth : undefined;
   const entries = [];
   try {
-    await watchEntries((key, entry) => entries.push({ key, entry }), month);
+    await watchEntries((key, entry) => entries.push({ key, entry }), shownMonth);
   } catch (e) {
-    if (version === readVersion) {
-      $("#readError").prop("hidden", false);
-      $("#empty").prop("hidden", true);
-    }
+    if (version === readVersion) $("#readError").prop("hidden", false);
     return;
   }
   if (version !== readVersion) return;
   $("#readError").prop("hidden", true);
-
-  if (month) {
-    monthEntries = entries;
-    drawCalendar();
-    drawDay(newKey);
-  } else {
-    drawCards($("#shelf"), entries, newKey);
-    $("#empty").prop("hidden", saving || entries.length > 0);
-    if (saving) showWait();
-  }
-}
-
-function showWait() {
-  $("#shelf").prepend($("<div class='card wait' aria-hidden='true'><div class='inner'>…</div></div>"));
-  $("#empty").prop("hidden", true);
-}
-
-function showView(nextView) {
-  view = nextView;
-  const isCalendar = view === "calendar";
-  $("#showList").attr("aria-pressed", String(!isCalendar));
-  $("#showCalendar").attr("aria-pressed", String(isCalendar));
-  $("#listView").prop("hidden", isCalendar);
-  $("#calendarView").prop("hidden", !isCalendar);
-  if (isCalendar) drawCalendar();
-  loadEntries();
+  monthEntries = entries;
+  drawCalendar();
+  drawDay(newKey);
 }
 
 function shiftMonth(amount) {
@@ -291,16 +322,18 @@ function drawCalendar() {
       "aria-pressed": String(selectedDay === dayKey),
       "data-day": dayKey,
     });
-    button.append($("<span>").text(day));
     const entries = byDay.get(dayKey);
     if (entries) {
       const marks = $("<span class='calendar-marks' aria-hidden='true'>");
+      const step = Math.min(22, 100 / (entries.length - 1));
       entries.forEach((entry, i) => {
-        const step = Math.min(22, 100 / (entries.length - 1));
-        const mark = paintShiori($("<span class='shiori'>"), entry.colors);
+        const dateLabel = i === entries.length - 1 ? String(day) : undefined;
+        const mark = paintShiori($("<span class='shiori'>"), entry.colors, dateLabel);
         marks.append(mark.css("left", `${step * i}%`));
       });
       button.append(marks);
+    } else {
+      button.append($("<span>").text(day));
     }
     button.on("click", () => {
       selectedDay = dayKey;
@@ -316,25 +349,23 @@ function drawCalendar() {
 function drawDay(newKey) {
   $("#dayLabel").text(selectedDay ? todayText(selectedDay) : "").prop("hidden", selectedDay === null);
   const entries = monthEntries.filter(({ entry }) => entry.at.slice(0, 10) === selectedDay);
-  drawCards($("#dayShelf"), entries, newKey);
-}
-
-function drawCards(shelf, entries, newKey) {
-  shelf.empty();
+  const shelf = $("#dayShelf").empty();
   entries.forEach(({ key, entry }) => shelf.append(makeCard(entry).toggleClass("arrive", key === newKey)));
 }
 
 function makeCard(e) {
   const f = ALL_FEELINGS.find((item) => item.key === e.feeling);
-  const card = $("<button type='button' class='card' aria-label='しおりを裏返す' aria-pressed='false'>");
+  const date = todayText(e.at.slice(0, 10));
+  const flipLabel = `${date}のしおりを裏返す`;
+  const card = $("<button type='button' class='card' aria-pressed='false'>").attr("aria-label", flipLabel);
   const inner = $("<span class='inner'>");
 
   const front = $("<span class='front'>");
-  front.append(paintShiori($("<span class='shiori'>"), e.colors));
+  front.append(paintShiori($("<span class='shiori'>"), e.colors, date));
 
   // 裏に入れる文字はすべて .text() を使う。
   const back = $("<span class='back' aria-hidden='true'>");
-  const dateText = `${e.at.slice(0, 4)}年${todayText(e.at.slice(0, 10))} ${e.at.slice(11, 16)}`;
+  const dateText = `${e.at.slice(0, 4)}年${date} ${e.at.slice(11, 16)}`;
   back.append($("<span class='b-date'>").text(dateText));
   const regionName = REGIONS.find((item) => item.id === e.region)?.name;
   const skyName = SKIES.find((item) => item.key === e.sky)?.name;
@@ -349,7 +380,8 @@ function makeCard(e) {
   card.on("click", () => {
     const flipped = card.toggleClass("flip").hasClass("flip");
     card.attr("aria-pressed", String(flipped));
-    card.attr("aria-label", flipped ? null : "しおりを裏返す");
+    card.attr("aria-label", flipped ? null : flipLabel);
+    front.attr("aria-hidden", String(flipped));
     back.attr("aria-hidden", String(!flipped));
   });
   return card;
@@ -359,10 +391,12 @@ function makeCard(e) {
 // 預けたしおりを受け取ると、少しのあいだ「ありがとう」の顔になる。言葉は出さない（評価も助言もしない決まり）
 let thanksTimer = null;
 function thanks() {
-  $("#toitoi").attr("src", "img/face_arigato.webp").addClass("hop");
+  $("#toitoiMotion").attr("srcset", "img/toitoi_arigato.webp");
+  $("#toitoi").addClass("hop");
   clearTimeout(thanksTimer);
   thanksTimer = setTimeout(() => {
-    $("#toitoi").attr("src", "img/face_unazuku.webp").removeClass("hop");
+    $("#toitoiMotion").attr("srcset", "img/toitoi_idle.webp");
+    $("#toitoi").removeClass("hop");
   }, THANKS_MS);
 }
 
@@ -380,17 +414,16 @@ function todayText(dateKey) {
 // ---------- はじめ ----------
 $(function () {
   drawWheel();
-  drawPalette();
+  drawColorFamilies();
   $("#changeRegion").on("click", showRegionView);
   $("#moreFeelings").on("click", nextFeelings);
   $("#backFeelings").on("click", backFeelings);
   $("#hitokoto").on("input", updateDeposit);
   $("#deposit").on("click", deposit);
-  $("#showList").on("click", () => showView("list"));
-  $("#showCalendar").on("click", () => showView("calendar"));
   $("#previousMonth").on("click", () => shiftMonth(-1));
   $("#nextMonth").on("click", () => shiftMonth(1));
   changes?.addEventListener("message", () => loadEntries());
+  drawCalendar();
   loadEntries();
 
   const saved = REGIONS.find((r) => r.id === localStorage.getItem(REGION_KEY));
